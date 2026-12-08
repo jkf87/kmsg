@@ -299,7 +299,7 @@ private final class KmsgMCPServer {
                         "name": "openclaw-kmsg-mcp",
                         "version": serverVersion,
                     ],
-                    "instructions": "Use kmsg_read for read-only operations. Use kmsg_send and kmsg_send_image with confirm=false (or omitted) for sending. Use confirm=true to intentionally require a confirmation step.",
+                    "instructions": "Use kmsg_read for read-only operations. Use kmsg_send, kmsg_send_file and kmsg_send_image with confirm=false (or omitted) for sending. Use confirm=true to intentionally require a confirmation step.",
                     "meta": [
                         "startup_check": startupCheck,
                     ],
@@ -449,6 +449,42 @@ private final class KmsgMCPServer {
                     "additionalProperties": false,
                 ],
             ],
+            [
+                "name": "kmsg_send_file",
+                "description": "Send files to a KakaoTalk chat via kmsg. Default sends immediately; confirm=true triggers confirmation-required response.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "chat": ["type": "string", "description": "Chat room or user name"],
+                        "file_paths": ["type": "array", "items": ["type": "string"], "minItems": 1, "description": "Local file paths"],
+                        "message": ["type": "string", "minLength": 1],
+                        "via": ["type": "string", "enum": ["paste", "attach"], "default": "paste"],
+                        "dry_run": ["type": "boolean", "default": false],
+                        "confirm": [
+                            "type": "boolean",
+                            "default": false,
+                            "description": "If true, do not send and return CONFIRMATION_REQUIRED",
+                        ],
+                        "deep_recovery": [
+                            "type": "boolean",
+                            "default": deepRecoveryDefault,
+                            "description": "Enable deep recovery mode for window resolution",
+                        ],
+                        "keep_window": [
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Keep auto-opened KakaoTalk window",
+                        ],
+                        "trace_ax": [
+                            "type": "boolean",
+                            "default": traceDefault,
+                            "description": "Include AX tracing logs",
+                        ],
+                    ],
+                    "required": ["chat", "file_paths"],
+                    "additionalProperties": false,
+                ],
+            ],
         ]
     }
 
@@ -462,6 +498,8 @@ private final class KmsgMCPServer {
             resultObject = callKmsgRead(arguments)
         case "kmsg_send":
             resultObject = callKmsgSend(arguments)
+        case "kmsg_send_file":
+            resultObject = callKmsgSendFile(arguments)
         case "kmsg_send_image":
             resultObject = callKmsgSendImage(arguments)
         default:
@@ -803,6 +841,101 @@ private final class KmsgMCPServer {
             "ok": true,
             "chat": chat,
             "sent": true,
+            "meta": [
+                "latency_ms": run.latencyMs,
+                "stdout": run.stdout,
+            ],
+        ]
+        if traceAX, !run.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            var meta = response["meta"] as? JSONDict ?? [:]
+            meta["stderr_trace"] = run.stderr
+            response["meta"] = meta
+        }
+        return response
+    }
+
+    private func callKmsgSendFile(_ arguments: JSONDict) -> JSONDict {
+        let chat = String(describing: arguments["chat"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let paths = arguments["file_paths"] as? [String] ?? []
+        let via = arguments["via"] as? String ?? "paste"
+        let message = arguments["message"] as? String
+        let dryRun = boolValue(arguments["dry_run"], defaultValue: false)
+        let confirm = boolValue(arguments["confirm"], defaultValue: false)
+
+        if chat.isEmpty || paths.isEmpty || paths.contains(where: { $0.isEmpty }) || !["paste", "attach"].contains(via) || (arguments["message"] != nil && (message == nil || message!.isEmpty)) {
+            return errorPayload(
+                code: "INVALID_ARGUMENT",
+                message: "chat and file_paths are required",
+                hint: "Provide both chat and file_paths.",
+                rawStdout: "",
+                rawStderr: "",
+                latencyMs: 0
+            )
+        }
+
+        if confirm {
+            return errorPayload(
+                code: "CONFIRMATION_REQUIRED",
+                message: "kmsg_send_file blocked because confirm=true requests pre-send confirmation",
+                hint: "Ask user for explicit approval, then call again with confirm=false (or omit confirm).",
+                rawStdout: "",
+                rawStderr: "",
+                latencyMs: 0
+            )
+        }
+
+        do {
+            let validator = FileAttachmentValidator(paths: paths)
+            _ = try validator.validatedURLs()
+        } catch {
+            return errorPayload(code: "INVALID_ARGUMENT", message: "\(error)", hint: "Provide existing readable files.", rawStdout: "", rawStderr: "", latencyMs: 0)
+        }
+
+        let deepRecovery = boolValue(arguments["deep_recovery"], defaultValue: deepRecoveryDefault)
+        let keepWindow = boolValue(arguments["keep_window"], defaultValue: false)
+        let traceAX = boolValue(arguments["trace_ax"], defaultValue: traceDefault)
+
+        var command = ["send-file", chat] + paths + ["--via", via]
+        if let message { command += ["--message", message] }
+        if dryRun { command.append("--dry-run") }
+        if deepRecovery { command.append("--deep-recovery") }
+        if keepWindow { command.append("--keep-window") }
+        // Always trace: stderr trace lines are the heartbeat for the idle timeout.
+        // stderr is still only surfaced in the response when traceAX was requested.
+        command.append("--trace-ax")
+
+        let run = runner.run(
+            command,
+            timeoutSec: KmsgSubprocessRunner.uiHardTimeoutSec,
+            idleTimeoutSec: KmsgSubprocessRunner.uiIdleTimeoutSec
+        )
+        if run.timedOut {
+            return errorPayload(
+                code: "PROCESS_TIMEOUT",
+                message: "kmsg send-file timed out",
+                hint: "Retry after ensuring KakaoTalk is responsive.",
+                rawStdout: run.stdout,
+                rawStderr: responseStderr(run.stderr, traceAX: traceAX),
+                latencyMs: run.latencyMs
+            )
+        }
+        if run.returncode != 0 {
+            let code = extractErrorCode("\(run.stdout)\n\(stripTraceLines(run.stderr))")
+            return errorPayload(
+                code: code,
+                message: "kmsg send-file failed",
+                hint: mapHint(code),
+                rawStdout: run.stdout,
+                rawStderr: responseStderr(run.stderr, traceAX: traceAX),
+                latencyMs: run.latencyMs
+            )
+        }
+
+        var response: JSONDict = [
+            "ok": true,
+            "chat": chat,
+            "sent": !dryRun,
+            "dry_run": dryRun,
             "meta": [
                 "latency_ms": run.latencyMs,
                 "stdout": run.stdout,

@@ -45,6 +45,7 @@ struct Kmsg: ParsableCommand {
             ChatsCommand.self,
             SendCommand.self,
             SendImageCommand.self,
+            SendFileCommand.self,
             ReadCommand.self,
             WatchCommand.self,
             CacheCommand.self,

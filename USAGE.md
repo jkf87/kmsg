@@ -673,3 +673,18 @@ Pushing a matching `v*` tag triggers the release workflow, which:
 3. verifies the embedded version against the tag;
 4. creates or updates the GitHub Release; and
 5. synchronizes the required Homebrew tap metadata.
+
+### 일반 파일 전송
+
+```bash
+kmsg send-file "채팅방" "/path/to/report.xlsx" "/path/to/report.pdf"
+kmsg send-file "채팅방" "/path/to/report.hwpx" --message "자료 보냅니다"
+kmsg send-file "채팅방" "/path/to/report.pdf" --dry-run
+kmsg send-file "채팅방" "/path/to/report.pdf" --via attach
+```
+
+기본 `--via paste`는 모든 파일 URL을 한 번에 붙여넣습니다. `--via attach`는 첨부 버튼과 파일 선택 창으로 파일을 하나씩 선택합니다. `--dry-run`은 실행 중인 앱의 현재 노출된 방 목록만 읽고 이름 후보를 출력합니다. 인증·검색·클릭·키 입력·창 열기를 하지 않으며 목록이 안 보이거나 후보가 애매하면 실패합니다. `--message`는 파일 확인 시트가 닫힌 뒤 기존 send 경로로 전송합니다. 확인 시트를 관찰하지 못하면 전송 여부를 단정하지 않고 오류로 끝납니다. 재시도 전에 채팅방을 확인하세요. 시트 닫힘은 서버 수신 확인이 아닙니다.
+
+MCP: `kmsg_send_file`에 `chat`, `file_paths` 배열을 전달합니다. 선택 인자는 `message`, `via`, `dry_run`, `confirm`, `keep_window`, `deep_recovery`, `trace_ax`입니다.
+
+안전 전송: `kmsg send-file "홍길동" /absolute/report.xlsx --use-open-window`는 정확히 일치하는 기존 창 하나만 사용하며 검색하지 않습니다. `kmsg send-file --chat-id chat_xxx /absolute/report.xlsx --use-open-window`도 지원합니다. `--chat-id`는 로컬 기록의 이름을 사용하며 창 제목 확인을 생략하지 않습니다. 목록의 `나와의 채팅, <이름>`만 `<이름>`을 추가 창 제목 후보로 허용합니다. 부분 일치·복수 창은 차단합니다. 파일 붙여넣기 직전과 전송 버튼 직전에 전면 앱·창·AXTitle을 재확인합니다. 안전 확인을 위해 send-file은 종료 시 창을 자동으로 닫지 않습니다.

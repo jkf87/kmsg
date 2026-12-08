@@ -83,6 +83,7 @@ struct ChatWindowResolver {
     private let useCache: Bool
     private let deepRecoveryEnabled: Bool
     private let layoutMode: ChatWindowLayoutMode
+    private let allowKeyFallback: Bool
     private let interactionMode: ChatWindowInteractionMode
 
     init(
@@ -91,8 +92,10 @@ struct ChatWindowResolver {
         useCache: Bool = true,
         deepRecoveryEnabled: Bool = false,
         layoutMode: ChatWindowLayoutMode = .preserve,
-        interactionMode: ChatWindowInteractionMode = .allowUIAutomation
+        interactionMode: ChatWindowInteractionMode = .allowUIAutomation,
+        allowKeyFallback: Bool = true
     ) {
+        self.allowKeyFallback = allowKeyFallback
         self.kakao = kakao
         self.runner = runner
         self.useCache = useCache
@@ -138,7 +141,7 @@ struct ChatWindowResolver {
         }
 
         if let chatListWindow = kakao.chatListWindow,
-           let chatWindow = openChatListRow(chatID: chatID, query: query, in: chatListWindow, fallbackWindow: usableWindow)
+           let chatWindow = try openChatListRow(chatID: chatID, query: query, in: chatListWindow, fallbackWindow: usableWindow)
         {
             standardizeReadableWindow(chatWindow, label: "opened chat window")
             return ChatWindowResolution(window: chatWindow, method: .openedViaChatList)
@@ -329,7 +332,7 @@ struct ChatWindowResolver {
         throw KakaoTalkError.windowNotFound("[\(ChatWindowFailureCode.windowNotReady.rawValue)] Chat window for '\(query)' did not open")
     }
 
-    private func openChatListRow(chatID: String, query: String, in chatListWindow: UIElement, fallbackWindow: UIElement) -> UIElement? {
+    private func openChatListRow(chatID: String, query: String, in chatListWindow: UIElement, fallbackWindow: UIElement) throws -> UIElement? {
         runner.log("chat_id: scanning chat list rows")
         standardizeReadableWindow(chatListWindow, label: "chat list window")
         let scanner = ChatListScanner()
@@ -359,6 +362,9 @@ struct ChatWindowResolver {
             }
         }
 
+        if !allowKeyFallback {
+            throw KakaoTalkError.actionFailed("Matched chat_id row did not open a confirmed window; keyboard fallback disabled")
+        }
         runner.log("chat_id: matched row did not open a chat window")
         return nil
     }
@@ -367,6 +373,8 @@ struct ChatWindowResolver {
         if tryActivateSearchResult(row, label: "chat list row") {
             return true
         }
+
+        guard allowKeyFallback else { return false }
 
         let selected = trySelectSearchResult(row, label: "chat list row")
         if !selected, let parent = row.parent, trySelectSearchResult(parent, label: "chat list row.parent") {
@@ -916,6 +924,11 @@ struct ChatWindowResolver {
             runner.log("search: double-click skipped (no clickable frame)")
         }
         runner.log("search: direct activate miss; skipping heavy neighbor scan for speed")
+
+        guard allowKeyFallback else {
+            runner.log("search: keyboard fallback disabled; open not confirmed")
+            return false
+        }
 
         let selected = trySelectSearchResult(result, label: "result")
         if !selected, let parent = result.parent {

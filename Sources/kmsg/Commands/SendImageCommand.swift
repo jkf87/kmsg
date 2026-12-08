@@ -87,12 +87,12 @@ struct SendImageCommand: ParsableCommand {
         runner.log("Paste command sent")
 
         // 4. Confirmation sheet can be transient or skipped entirely depending on KakaoTalk state.
-        if let confirmationSheet = waitForConfirmationSheet(in: window, runner: runner) {
+        if let confirmationSheet = AttachmentTransfer().waitForConfirmationSheet(in: window, runner: runner) {
             runner.log("Confirmation sheet found")
             Thread.sleep(forTimeInterval: 0.2)
 
-            guard let button = findSendButton(in: confirmationSheet) else {
-                if !waitForSendCompletion(in: window, confirmationSheet: confirmationSheet, runner: runner) {
+            guard let button = AttachmentTransfer().findSendButton(in: confirmationSheet) else {
+                if !AttachmentTransfer().waitForSendCompletion(in: window, confirmationSheet: confirmationSheet, runner: runner) {
                     throw KakaoTalkError.elementNotFound("Send button not found on confirmation sheet")
                 }
                 runner.log("send-image: sheet vanished before button lookup; treating as success")
@@ -102,7 +102,7 @@ struct SendImageCommand: ParsableCommand {
             }
 
             if !runner.clickWithRetry(button, label: "send button"),
-               !waitForSendCompletion(in: window, confirmationSheet: confirmationSheet, runner: runner)
+               !AttachmentTransfer().waitForSendCompletion(in: window, confirmationSheet: confirmationSheet, runner: runner)
             {
                 throw KakaoTalkError.actionFailed("Failed to click send button after retries")
             }
@@ -143,45 +143,6 @@ struct SendImageCommand: ParsableCommand {
                 runner.log("send-image: chat list window could not be verified")
             }
         }
-    }
-
-    private func waitForConfirmationSheet(in window: UIElement, runner: AXActionRunner) -> UIElement? {
-        var sheet: UIElement?
-        _ = runner.waitUntil(label: "confirmation sheet", timeout: 1.5, pollInterval: 0.1) {
-            sheet = locateConfirmationSheet(in: window)
-            return sheet != nil
-        }
-        return sheet
-    }
-
-    private func locateConfirmationSheet(in window: UIElement) -> UIElement? {
-        if let found = window.attributeOptional(kAXSheetsAttribute).flatMap({ (elements: [AXUIElement]) in elements.first }) {
-            return UIElement(found)
-        }
-        return window.findFirst(where: { $0.role == kAXSheetRole })
-    }
-
-    private func findSendButton(in confirmationSheet: UIElement) -> UIElement? {
-        confirmationSheet.findAll(role: kAXButtonRole).first { button in
-            let title = (button.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return title == "전송" || title == "Send"
-        }
-    }
-
-    private func waitForSendCompletion(
-        in window: UIElement,
-        confirmationSheet: UIElement,
-        runner: AXActionRunner
-    ) -> Bool {
-        runner.waitUntil(label: "send-image completion", timeout: 1.5, pollInterval: 0.1) {
-            locateConfirmationSheet(in: window) == nil || !windowContainsElement(window, target: confirmationSheet)
-        }
-    }
-
-    private func windowContainsElement(_ window: UIElement, target: UIElement) -> Bool {
-        window.findFirst(where: { candidate in
-            areSameAXElement(candidate, target)
-        }) != nil
     }
 
     private func areSameAXElement(_ lhs: UIElement, _ rhs: UIElement) -> Bool {
